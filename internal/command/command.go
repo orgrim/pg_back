@@ -30,6 +30,9 @@ func PgToolVersion(logger *logger.LevelLog, binDir, tool string) int {
 	}
 
 	var maj, min, rev, numver int
+
+	// No error handling here, partial scan is expected for PostgreSQL>=10 and
+	// devel version
 	n, _ := fmt.Sscanf(string(vs), tool+" (PostgreSQL) %d.%d.%d", &maj, &min, &rev)
 
 	switch n {
@@ -43,7 +46,7 @@ func PgToolVersion(logger *logger.LevelLog, binDir, tool string) int {
 	default:
 		// We have the special case of the development version, where the
 		// format is MAJdevel
-		fmt.Sscanf(string(vs), tool+" (PostgreSQL) %ddevel", &maj)
+		_, _ = fmt.Sscanf(string(vs), tool+" (PostgreSQL) %ddevel", &maj)
 		numver = maj * 10000
 	}
 

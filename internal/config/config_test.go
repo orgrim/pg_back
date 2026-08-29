@@ -582,19 +582,26 @@ func TestParseCli(t *testing.T) {
 			// reset pflag default flagset between each sub test
 			pflag.CommandLine = pflag.NewFlagSet(os.Args[0], pflag.ContinueOnError)
 
-			// when testing for help or version the usage is output to stderr, discard it with a pipe
+			// when testing for help or version the usage is output to stderr, discard it
 			if st.help || st.version {
 				oldStdout := os.Stdout
 				oldStderr := os.Stderr
-				_, w, _ := os.Pipe()
-				os.Stderr = w
-				os.Stdout = w
-				opts, _, err = ParseCli(st.args, "")
-				os.Stderr = oldStderr
-				os.Stdout = oldStdout
-			} else {
-				opts, _, err = ParseCli(st.args, "")
+
+				devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer devNull.Close()
+
+				os.Stdout = devNull
+				os.Stderr = devNull
+
+				defer func() {
+					os.Stdout = oldStdout
+					os.Stderr = oldStderr
+				}()
 			}
+			opts, _, err = ParseCli(st.args, "")
 
 			var errVal *ParseCliResult
 
