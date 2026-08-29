@@ -327,6 +327,36 @@ To run SQL tests requiring a PostgreSQL instance:
 PGBK_TEST_CONNINFO="host=/tmp port=14651" make test
 ```
 
+### End-to-end tests
+
+The end-to-end tests in `test/e2e` run the `pg_back` command against a
+temporary PostgreSQL instance and compare its output with the expected one.
+They use [prysk](https://github.com/prysk/prysk), which can be installed in a Python
+virtual environment named `.venv` at the root of the repository:
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -r test/e2e/requirements.txt
+```
+
+Then build `pg_back`, put it in the `PATH` and run the tests:
+
+```
+go build .
+PATH="$PWD:$PATH" .venv/bin/prysk test/e2e
+```
+
+The tests start their own instance on port 5432 with its socket in a
+temporary directory, so no other server must listen on that port. They use
+the PostgreSQL binaries found in the directory given by the `PGBIN`
+environment variable, otherwise the most recent version installed in
+`/usr/lib/postgresql/*/bin`, otherwise the one given by `pg_config --bindir`.
+For example, to test with PostgreSQL 16:
+
+```
+PGBIN=/usr/lib/postgresql/16/bin PATH="$PWD:$PATH" .venv/bin/prysk test/e2e
+```
+
 ## Contributing
 
 Please use the issues and pull requests features from Github.
