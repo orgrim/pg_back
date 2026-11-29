@@ -46,7 +46,11 @@ func PgToolVersion(logger *logger.LevelLog, binDir, tool string) int {
 	default:
 		// We have the special case of the development version, where the
 		// format is MAJdevel
-		_, _ = fmt.Sscanf(string(vs), tool+" (PostgreSQL) %ddevel", &maj)
+		n, err = fmt.Sscanf(string(vs), tool+" (PostgreSQL) %ddevel", &maj)
+		if err != nil || n != 1 {
+			logger.Warnf("failed to retrieve version of %s: %s", tool, err)
+			return 0
+		}
 		numver = maj * 10000
 	}
 
