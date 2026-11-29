@@ -185,7 +185,13 @@ func TestPurgeDumps(t *testing.T) {
 			if err != nil {
 				t.Fatal("could not open workdir:", err)
 			}
-			defer helpers.WrappedClose(dir, &err)
+
+			defer func() {
+				helpers.WrappedClose(dir, &err)
+				if err := os.RemoveAll(wd); err != nil {
+					t.Logf("coult not remove directory %s: %v", wd, err)
+				}
+			}()
 
 			fi, err := dir.Readdir(-1)
 			if err != nil {
@@ -206,9 +212,6 @@ func TestPurgeDumps(t *testing.T) {
 				)
 			}
 
-			if err := os.RemoveAll(wd); err != nil {
-				t.Fatal("coult not remove directory", wd, err)
-			}
 		})
 	}
 }
