@@ -111,7 +111,7 @@ func NewRepo(kind string, opts config.Options) (Repo, error) {
 	case "gcs":
 		repo, err = NewGCSRepo(opts)
 		if err != nil {
-			return nil, fmt.Errorf("failed to prepare CGS repo: %w", err)
+			return nil, fmt.Errorf("failed to prepare GCS repo: %w", err)
 		}
 	case "azure":
 		repo, err = NewAzRepo(opts)
