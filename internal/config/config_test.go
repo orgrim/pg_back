@@ -35,6 +35,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/orgrim/pg_back/internal/helpers"
 	"github.com/orgrim/pg_back/internal/logger"
 	"github.com/spf13/pflag"
 	"gopkg.in/ini.v1"
@@ -591,7 +592,7 @@ func TestParseCli(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer devNull.Close()
+				defer helpers.WrappedClose(devNull, &err)
 
 				os.Stdout = devNull
 				os.Stderr = devNull
