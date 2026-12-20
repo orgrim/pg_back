@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        pg_version: [14, 15, 16, 17, 18, 19]
+        pg_version: [15, 16, 17, 18, 19]
 
     steps:
       - name: Checkout
