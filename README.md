@@ -357,6 +357,12 @@ For example, to test with PostgreSQL 16:
 PGBIN=/usr/lib/postgresql/16/bin PATH="$PWD:$PATH" .venv/bin/prysk test/e2e
 ```
 
+The `s3-garage.t` scenario uploads, lists, downloads and purges dumps on a
+single node [Garage](https://garagehq.deuxfleurs.fr/) server, an S3 compatible
+object store, listening on ports 3900 and 3901 of 127.0.0.1. It uses the
+`garage` binary given by the `GARAGE` environment variable or found in the
+`PATH`, and is skipped when there is none.
+
 ## Contributing
 
 Please use the issues and pull requests features from Github.
