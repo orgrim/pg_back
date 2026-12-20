@@ -17,7 +17,6 @@ install:
 	go install .
 
 clean:
-	rm -rf test
 	-rm cover.out pg_back
 
 .PHONY: all pg_back test coverage coverage-html
