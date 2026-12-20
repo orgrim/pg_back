@@ -1,6 +1,7 @@
 package helpers
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,11 +12,11 @@ import (
 	"github.com/orgrim/pg_back/internal/logger"
 )
 
+// WrappedClose closes c and joins its error to *err. Defer it with err
+// pointing to the named error result of the caller, otherwise the error of
+// Close is lost.
 func WrappedClose(c io.Closer, err *error) {
-	cErr := c.Close()
-	if cErr != nil && *err == nil {
-		*err = cErr
-	}
+	*err = errors.Join(*err, c.Close())
 }
 func CleanDBName(dbname string) string {
 	// We do not want a database name starting with a dot to avoid creating hidden files
