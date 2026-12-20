@@ -5,7 +5,7 @@ pg_back: *.go
 	go build -ldflags="-s -w" .
 
 test:
-	go test -coverprofile=cover.out -v
+	go test -coverprofile=cover.out -v ./...
 
 coverage: test
 	go tool cover -func=cover.out
