@@ -777,7 +777,7 @@ func NewGCSRepo(opts config.Options) (*gcsRepo, error) {
 	}
 
 	if r.keyFile != "" {
-		options = append(options, option.WithCredentialsFile(r.keyFile))
+		options = append(options, option.WithAuthCredentialsFile(option.ServiceAccount, r.keyFile))
 	}
 
 	client, err := storage.NewClient(context.Background(), options...)
