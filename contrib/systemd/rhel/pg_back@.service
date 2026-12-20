@@ -1,0 +1,20 @@
+[Unit]
+Wants=postgresql-%i.service
+AssertPathExists=/etc/pg_back/%I/pg_back.conf
+Description=Simple backup for PostgreSQL
+Documentation=https://github.com/orgrim/pg_back
+After=postgresql-%i.service
+RequiresMountsFor=/etc/pg_back/%I /var/lib/pgsql/%I
+
+[Service]
+# Execute the pre script as root, otherwise it does it as User=
+ExecStartPre=+/usr/bin/install -m 0750 -o postgres -g postgres -d /var/lib/pgsql/%I/backups
+
+ExecStart=/usr/bin/pg_back -c /etc/pg_back/%I/pg_back.conf
+User=postgres
+Group=postgres
+
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+SyslogIdentifier=pg_back@%i
+Type=oneshot
