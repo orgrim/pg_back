@@ -118,3 +118,24 @@ func TestForwardSlashes(t *testing.T) {
 		})
 	}
 }
+
+func TestS3EndpointURL(t *testing.T) {
+	var tests = []struct {
+		endpoint   string
+		disableTLS bool
+		want       string
+	}{
+		{"garage.local:9000", false, "https://garage.local:9000"},
+		{"garage.local:9000", true, "http://garage.local:9000"},
+		{"https://garage.local:9000", true, "https://garage.local:9000"},
+		{"http://garage.local:9000", false, "http://garage.local:9000"},
+	}
+
+	for i, st := range tests {
+		t.Run(fmt.Sprintf("%v", i), func(t *testing.T) {
+			if got := s3EndpointURL(st.endpoint, st.disableTLS); got != st.want {
+				t.Errorf("got %q, want %q", got, st.want)
+			}
+		})
+	}
+}
