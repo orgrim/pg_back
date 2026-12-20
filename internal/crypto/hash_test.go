@@ -115,6 +115,7 @@ func TestChecksumFile(t *testing.T) {
 			}
 
 			c := exec.Command(st.tool, "-c", "test."+st.algo)
+			c.Env = append(os.Environ(), "LC_ALL=C")
 			out, err := c.CombinedOutput()
 			if err != nil {
 				t.Errorf("check command failed: %s\n", out)
@@ -176,6 +177,7 @@ func TestChecksumFile(t *testing.T) {
 			}
 
 			c := exec.Command(st.tool, "-c", fmt.Sprintf("test.d.%s", st.algo))
+			c.Env = append(os.Environ(), "LC_ALL=C")
 			out, err := c.CombinedOutput()
 			if err != nil {
 				t.Errorf("check command failed: %s\n", out)
