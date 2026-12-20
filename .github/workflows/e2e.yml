@@ -1,0 +1,53 @@
+name: E2E tests
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+
+  prysk:
+    name: PostgreSQL ${{ matrix.pg_version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg_version: [14, 15, 16, 17, 18]
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install PostgreSQL ${{ matrix.pg_version }}
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y postgresql-common
+        echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf
+        sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+        sudo apt-get install -y postgresql-${{ matrix.pg_version }}
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.x"
+
+    - name: Install prysk
+      run: |
+        python3 -m venv .venv
+        .venv/bin/pip install -r test/e2e/requirements.txt
+
+    - name: Build
+      run: go build -v .
+
+    - name: Run e2e tests
+      env:
+        # Other versions of PostgreSQL may be installed on the runner
+        PGBIN: /usr/lib/postgresql/${{ matrix.pg_version }}/bin
+      run: PATH="$PWD:$PATH" .venv/bin/prysk -v test/e2e
