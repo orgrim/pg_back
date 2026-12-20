@@ -40,11 +40,11 @@ import (
 	"cloud.google.com/go/storage"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob"
 	"github.com/Backblaze/blazer/b2"
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/credentials"
-	"github.com/aws/aws-sdk-go/aws/session"
-	"github.com/aws/aws-sdk-go/service/s3"
-	"github.com/aws/aws-sdk-go/service/s3/s3manager"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/orgrim/pg_back/internal/config"
 	"github.com/orgrim/pg_back/internal/helpers"
 	"github.com/orgrim/pg_back/internal/logger"
@@ -143,7 +143,9 @@ type s3repo struct {
 	endPoint   string
 	forcePath  bool
 	disableSSL bool
-	session    *session.Session
+	ctx        context.Context
+	client     *s3.Client
+	transfer   *transfermanager.Client
 }
 
 func NewB2Repo(opts config.Options) (*b2repo, error) {
@@ -272,46 +274,66 @@ func NewS3Repo(opts config.Options) (*s3repo, error) {
 		endPoint:   opts.S3EndPoint,
 		forcePath:  opts.S3ForcePath,
 		disableSSL: opts.S3DisableTLS,
+		ctx:        context.Background(),
 	}
 
-	conf := aws.NewConfig()
+	// Only compute checksums of requests and validate the ones of responses
+	// when the API requires it, like the version 1 of the SDK did: many S3
+	// compatible services do not support the checksums the version 2 sends
+	// by default.
+	loadOpts := []func(*awsconfig.LoadOptions) error{
+		awsconfig.WithRequestChecksumCalculation(aws.RequestChecksumCalculationWhenRequired),
+		awsconfig.WithResponseChecksumValidation(aws.ResponseChecksumValidationWhenRequired),
+	}
+
 	if r.region != "" {
-		conf = conf.WithRegion(r.region)
-	}
-
-	if r.keyID != "" {
-		conf = conf.WithCredentials(credentials.NewStaticCredentials(r.keyID, r.secret, ""))
-	}
-
-	if r.endPoint != "" {
-		conf = conf.WithEndpoint(r.endPoint)
-	}
-
-	if r.forcePath {
-		conf = conf.WithS3ForcePathStyle(true)
-	}
-
-	if r.disableSSL {
-		conf = conf.WithDisableSSL(true)
-	}
-
-	sopts := session.Options{
-		Config:            *conf,
-		SharedConfigState: session.SharedConfigEnable,
+		loadOpts = append(loadOpts, awsconfig.WithRegion(r.region))
 	}
 
 	if r.profile != "" {
-		sopts.Profile = r.profile
+		loadOpts = append(loadOpts, awsconfig.WithSharedConfigProfile(r.profile))
 	}
 
-	session, err := session.NewSessionWithOptions(sopts)
+	if r.keyID != "" {
+		loadOpts = append(loadOpts, awsconfig.WithCredentialsProvider(
+			credentials.NewStaticCredentialsProvider(r.keyID, r.secret, ""),
+		))
+	}
+
+	cfg, err := awsconfig.LoadDefaultConfig(r.ctx, loadOpts...)
 	if err != nil {
-		return nil, fmt.Errorf("could not create AWS session: %w", err)
+		return nil, fmt.Errorf("could not load AWS configuration: %w", err)
 	}
 
-	r.session = session
+	r.client = s3.NewFromConfig(cfg, func(o *s3.Options) {
+		if r.endPoint != "" {
+			o.BaseEndpoint = aws.String(s3EndpointURL(r.endPoint, r.disableSSL))
+		}
+		o.UsePathStyle = r.forcePath
+		o.EndpointOptions.DisableHTTPS = r.disableSSL
+	})
+
+	r.transfer = transfermanager.New(r.client, func(o *transfermanager.Options) {
+		o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired
+		o.DisableChecksumValidation = true
+	})
 
 	return r, nil
+}
+
+// s3EndpointURL returns the endpoint as an URL, the version 2 of the SDK
+// requires a scheme in the endpoint. When the endpoint has no scheme, use
+// http when TLS is disabled, https otherwise, like the version 1 did.
+func s3EndpointURL(endpoint string, disableTLS bool) string {
+	if strings.Contains(endpoint, "://") {
+		return endpoint
+	}
+
+	if disableTLS {
+		return "http://" + endpoint
+	}
+
+	return "https://" + endpoint
 }
 
 func (r *s3repo) Close() error {
@@ -325,10 +347,8 @@ func (r *s3repo) Upload(logger *logger.LevelLog, path string, target string) (er
 	}
 	defer helpers.WrappedClose(file, &err)
 
-	uploader := s3manager.NewUploader(r.session)
-
 	logger.Infof("uploading %s to S3 bucket %s\n", path, r.bucket)
-	_, err = uploader.Upload(&s3manager.UploadInput{
+	_, err = r.transfer.UploadObject(r.ctx, &transfermanager.UploadObjectInput{
 		Bucket: aws.String(r.bucket),
 		Key:    aws.String(forwardSlashes(target)),
 		Body:   file,
@@ -348,12 +368,11 @@ func (r *s3repo) Download(logger *logger.LevelLog, target string, path string) (
 	}
 	defer helpers.WrappedClose(file, &err)
 
-	downloader := s3manager.NewDownloader(r.session)
-
 	logger.Infof("downloading %s from S3 bucket %s to %s\n", target, r.bucket, path)
-	_, err = downloader.Download(file, &s3.GetObjectInput{
-		Bucket: aws.String(r.bucket),
-		Key:    aws.String(forwardSlashes(target)),
+	_, err = r.transfer.DownloadObject(r.ctx, &transfermanager.DownloadObjectInput{
+		Bucket:   aws.String(r.bucket),
+		Key:      aws.String(forwardSlashes(target)),
+		WriterAt: file,
 	})
 
 	if err != nil {
@@ -364,46 +383,32 @@ func (r *s3repo) Download(logger *logger.LevelLog, target string, path string) (
 }
 
 func (r *s3repo) List(_ *logger.LevelLog, prefix string) ([]Item, error) {
-	svc := s3.New(r.session)
-
 	files := make([]Item, 0)
 
-	var contToken *string
+	paginator := s3.NewListObjectsV2Paginator(r.client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(r.bucket),
+		Prefix: aws.String(forwardSlashes(prefix)),
+	})
 
-	for {
-		resp, err := svc.ListObjectsV2(&s3.ListObjectsV2Input{
-			Bucket:            aws.String(r.bucket),
-			Prefix:            aws.String(forwardSlashes(prefix)),
-			ContinuationToken: contToken,
-		})
-
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(r.ctx)
 		if err != nil {
 			return files, fmt.Errorf("could not list items in S3 bucket %s: %w", r.bucket, err)
 		}
 
-		for _, item := range resp.Contents {
-			file := Item{
-				Key:     *item.Key,
-				modtime: *item.LastModified,
-			}
-
-			files = append(files, file)
+		for _, item := range page.Contents {
+			files = append(files, Item{
+				Key:     aws.ToString(item.Key),
+				modtime: aws.ToTime(item.LastModified),
+			})
 		}
-
-		if !*resp.IsTruncated {
-			break
-		}
-
-		contToken = resp.NextContinuationToken
 	}
 
 	return files, nil
 }
 
 func (r *s3repo) Remove(path string) error {
-	svc := s3.New(r.session)
-
-	_, err := svc.DeleteObject(&s3.DeleteObjectInput{
+	_, err := r.client.DeleteObject(r.ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(r.bucket),
 		Key:    aws.String(forwardSlashes(path)),
 	})
