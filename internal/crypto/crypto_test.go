@@ -28,10 +28,13 @@ package crypto
 import (
 	"bytes"
 	b64 "encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"filippo.io/age"
+	"github.com/orgrim/pg_back/internal/logger"
 )
 
 const TEST_PRIVATE_KEY = "AGE-SECRET-KEY-1XLVVN6PHUZNFFFRA0AGLEJ22GWDGN6WG8KFDV56FH5DC9P2Y8F2SPH8W44"
@@ -258,4 +261,55 @@ func TestAgeEncrypt_WrongPassphrase_Loopback_Failure(t *testing.T) {
 	if err == nil {
 		t.Fatalf("Decryption should have failed")
 	}
+}
+
+func TestDecryptFile_ExistingFile(t *testing.T) {
+	l := logger.NewLevelLog()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "b1.dump")
+	if err := os.WriteFile(path, []byte("dump"), 0o600); err != nil {
+		t.Fatalf("could not create file: %v", err)
+	}
+
+	encryptParams := EncryptParams{Logger: l, Passphrase: "supersecret"}
+	if _, err := encryptParams.EncryptFile(path, 0o600, true); err != nil {
+		t.Fatalf("could not encrypt file: %v", err)
+	}
+
+	check := func(want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("could not read file: %v", err)
+		}
+		if string(got) != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+
+		// only the file and its encrypted version must be there
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("could not read directory: %v", err)
+		}
+		if len(entries) != 2 {
+			t.Errorf("unexpected files: %v", entries)
+		}
+	}
+
+	// The original file must survive a failure
+	decryptParams := DecryptParams{Logger: l, Passphrase: "wrong"}
+	if err := decryptParams.DecryptFile(path + ".age"); err == nil {
+		t.Fatalf("Decryption should have failed")
+	}
+	check("dump")
+
+	// and be replaced on success
+	if err := os.WriteFile(path, []byte("damaged"), 0o600); err != nil {
+		t.Fatalf("could not write file: %v", err)
+	}
+	decryptParams.Passphrase = "supersecret"
+	if err := decryptParams.DecryptFile(path + ".age"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	check("dump")
 }

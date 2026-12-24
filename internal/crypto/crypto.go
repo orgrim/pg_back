@@ -279,20 +279,31 @@ func (params *DecryptParams) DecryptFile(path string) (err error) {
 
 	defer helpers.WrappedClose(src, &err)
 
+	// Decrypt to a temporary file so that a failure, for example a wrong
+	// passphrase, does not destroy the original file when it was kept
 	dstFile := strings.TrimSuffix(path, ".age")
-	dst, err := os.Create(dstFile)
+	tmpFile := dstFile + ".tmp"
+	dst, err := os.Create(tmpFile)
 	if err != nil {
 		return err
 	}
 
-	defer helpers.WrappedClose(dst, &err)
-
 	if err := params.ageDecrypt(src, dst); err != nil {
 		// explicitly ignore error on close and remove
 		dst.Close()        //nolint:errcheck
-		os.Remove(dstFile) //nolint:errcheck
+		os.Remove(tmpFile) //nolint:errcheck
 		return fmt.Errorf("could not decrypt %s: %s", path, err)
 	}
 
-	return err
+	if err := dst.Close(); err != nil {
+		os.Remove(tmpFile) //nolint:errcheck
+		return fmt.Errorf("could not close %s: %w", tmpFile, err)
+	}
+
+	if err := os.Rename(tmpFile, dstFile); err != nil {
+		os.Remove(tmpFile) //nolint:errcheck
+		return fmt.Errorf("could not rename decrypted file: %w", err)
+	}
+
+	return nil
 }
