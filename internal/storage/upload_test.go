@@ -2,11 +2,15 @@ package storage
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/orgrim/pg_back/internal/config"
 	"github.com/orgrim/pg_back/internal/helpers"
 	"github.com/orgrim/pg_back/internal/logger"
 )
@@ -137,5 +141,34 @@ func TestS3EndpointURL(t *testing.T) {
 				t.Errorf("got %q, want %q", got, st.want)
 			}
 		})
+	}
+}
+
+func TestAzRepoUploadTarget(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Path
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	t.Setenv("AZURE_STORAGE_ACCOUNT", "")
+	repo, err := NewAzRepo(config.Options{AzureContainer: "backups", AzureEndpoint: srv.URL})
+	if err != nil {
+		t.Fatalf("could not create repo: %v", err)
+	}
+
+	path := filepath.Join(t.TempDir(), "b1.dump")
+	if err := os.WriteFile(path, []byte("dump"), 0o600); err != nil {
+		t.Fatalf("could not create file: %v", err)
+	}
+
+	if err := repo.Upload(logger.NewLevelLog(), path, filepath.Join("prefix", "b1.dump")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	want := "/backups/prefix/b1.dump"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

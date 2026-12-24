@@ -937,7 +937,13 @@ func (r *azRepo) Upload(logger *logger.LevelLog, path string, target string) (er
 	defer helpers.WrappedClose(file, &err)
 
 	logger.Infof("uploading %s to Azure container %s\n", path, r.container)
-	_, err = r.client.UploadFile(context.Background(), r.container, path, file, nil)
+	_, err = r.client.UploadFile(
+		context.Background(),
+		r.container,
+		forwardSlashes(target),
+		file,
+		nil,
+	)
 	if err != nil {
 		return fmt.Errorf("could not upload %s to Azure: %w", path, err)
 	}
