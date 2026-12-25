@@ -74,6 +74,14 @@ nfpms:
       - src: contrib/systemd/pg_back@.timer
         dst: /lib/systemd/system/pg_back@.timer
         packager: deb
+
+      - src: contrib/systemd/rhel/pg_back@.service
+        dst: /usr/lib/systemd/system/pg_back@.service
+        packager: rpm
+
+      - src: contrib/systemd/rhel/pg_back@.timer
+        dst: /usr/lib/systemd/system/pg_back@.timer
+        packager: rpm
     replaces:
       - pg_back
     overrides:
