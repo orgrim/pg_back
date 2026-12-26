@@ -104,10 +104,10 @@ func main() {
 	}
 }
 
-func run() (retVal error) {
-	// Parse commanline arguments first so that we can quit if we
-	// have shown usage or version string. We may have to load a
-	// non default configuration file
+// Parse commanline arguments so that we can quit if we
+// have shown usage or version string. We may have to load a
+// non default configuration file
+func loadAndCheckOption() (*config.Options, []string, error) {
 	cliOpts, cliOptList, err := config.ParseCli(os.Args[1:], defaultCfg)
 	var pce *config.ParseCliResult
 	if err != nil {
@@ -120,13 +120,13 @@ func run() (retVal error) {
 			// check the result
 			if len(pce.LegacyConfig) > 0 {
 				if err := legacy.ConvertLegacyConfFile(l, pce.LegacyConfig); err != nil {
-					return err
+					return nil, nil, err
 				}
 			}
-			return nil
+			return nil, nil, pce
 		}
 
-		return err
+		return nil, nil, err
 	}
 
 	// Enable verbose mode or quiet mode as soon as possible
@@ -142,7 +142,7 @@ func run() (retVal error) {
 		// file to be absent
 		cliOptions, err = config.LoadConfigurationFile(cliOpts.CfgFile, l)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 
@@ -152,27 +152,27 @@ func run() (retVal error) {
 
 	err = ensureCipherParamsPresent(&opts)
 	if err != nil {
-		return fmt.Errorf("required cipher parameters not present: %w", err)
+		return nil, nil, fmt.Errorf("required cipher parameters not present: %w", err)
 	}
 
 	if (opts.Upload == "s3" || opts.Download == "s3" || opts.ListRemote == "s3") &&
 		opts.S3Bucket == "" {
-		return fmt.Errorf("a bucket is mandatory with s3")
+		return nil, nil, fmt.Errorf("a bucket is mandatory with s3")
 	}
 
 	if (opts.Upload == "b2" || opts.Download == "b2" || opts.ListRemote == "b2") &&
 		opts.B2Bucket == "" {
-		return fmt.Errorf("a bucket is mandatory with B2")
+		return nil, nil, fmt.Errorf("a bucket is mandatory with B2")
 	}
 
 	if (opts.Upload == "gcs" || opts.Download == "gcs" || opts.ListRemote == "gcs") &&
 		opts.GCSBucket == "" {
-		return fmt.Errorf("a bucket is mandatory with gcs")
+		return nil, nil, fmt.Errorf("a bucket is mandatory with gcs")
 	}
 
 	if (opts.Upload == "azure" || opts.Download == "azure" || opts.ListRemote == "azure") &&
 		opts.AzureContainer == "" {
-		return fmt.Errorf("a container is mandatory with azure")
+		return nil, nil, fmt.Errorf("a container is mandatory with azure")
 	}
 
 	// Run actions that won't dump databases first, in that case the list
@@ -182,6 +182,144 @@ func run() (retVal error) {
 	globs := []string{}
 	if slices.Contains(cliOptList, "include-dbs") {
 		globs = opts.Dbnames
+	}
+	return &opts, globs, nil
+}
+
+func purgeAll(opts *config.Options, databases []string, dbOpts *config.DbOpts, now time.Time) (err error) {
+	// purge old dumps per database and treat special files
+	// (globals and settings) like databases
+	l.Infoln("purging old dumps")
+
+	var repo storage.Repo
+
+	switch opts.Upload {
+	case "s3":
+		repo, err = storage.NewS3Repo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload to S3: %w", err)
+		}
+	case "b2":
+		repo, err = storage.NewB2Repo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload to B2: %w", err)
+		}
+	case "sftp":
+		repo, err = storage.NewSFTPRepo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload over SFTP: %w", err)
+		}
+	case "gcs":
+		repo, err = storage.NewGCSRepo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload to GCS: %w", err)
+		}
+	case "azure":
+		repo, err = storage.NewAzRepo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload to Azure: %w", err)
+		}
+	}
+
+	for _, dbname := range databases {
+		o, found := opts.PerDbOpts[dbname]
+		if !found {
+			o = dbOpts
+		}
+		limit := now.Add(o.PurgeInterval)
+
+		err = errors.Join(err, storage.PurgeDumps(l, opts.Directory, dbname, o.PurgeKeep, limit))
+		if opts.PurgeRemote && repo != nil {
+			err = errors.Join(err, storage.PurgeRemoteDumps(l, repo, opts.UploadPrefix, opts.Directory, dbname, o.PurgeKeep, limit))
+		}
+	}
+
+	if !opts.DumpOnly {
+		for _, other := range []string{"pg_globals", "pg_settings", "hba_file", "ident_file"} {
+			limit := now.Add(dbOpts.PurgeInterval)
+			err = errors.Join(err, storage.PurgeDumps(l, opts.Directory, other, dbOpts.PurgeKeep, limit))
+
+			if opts.PurgeRemote && repo != nil {
+				err = errors.Join(err, storage.PurgeRemoteDumps(l, repo, opts.UploadPrefix, opts.Directory, other, dbOpts.PurgeKeep, limit))
+			}
+		}
+	}
+	return err
+}
+
+// dumpInstance dumps the globals, settings and configuration files
+func dumpInstance(opts *config.Options, db *postgresql.Pg, conninfo *postgresql.ConnInfo, producedFiles chan<- sumFileJob, fileTime time.Time) error {
+	if opts.DumpOnly {
+		return nil
+	}
+	if !db.Superuser {
+		l.Infoln("connection user is not superuser, some information will not be dumped")
+	}
+
+	// Then we can implicitely avoid dumping role password when using a
+	// regular user
+	dumpRolePasswords := opts.WithRolePasswords && db.Superuser
+	if dumpRolePasswords {
+		l.Infoln("dumping globals")
+	} else {
+		l.Infoln("dumping globals without role passwords")
+	}
+	if err := dumpGlobals(opts.Directory, opts.Mode, opts.TimeFormat, dumpRolePasswords, conninfo, producedFiles, fileTime); err != nil {
+		return fmt.Errorf("pg_dumpall of globals failed: %w", err)
+	}
+
+	l.Infoln("dumping instance configuration")
+	var (
+		verr *postgresql.PgVersionError
+		perr *postgresql.PgPrivError
+	)
+
+	if err := dumpSettings(opts.Directory, opts.Mode, opts.TimeFormat, db, producedFiles, fileTime); err != nil {
+		if errors.As(err, &verr) || errors.As(err, &perr) {
+			l.Warnln(err)
+		} else {
+			return fmt.Errorf("could not dump configuration parameters: %w", err)
+		}
+	}
+
+	if err := dumpConfigFiles(opts.Directory, opts.Mode, opts.TimeFormat, db, producedFiles, fileTime); err != nil {
+		return fmt.Errorf("could not dump configuration files: %w", err)
+	}
+	return nil
+}
+
+// downloadAndDecrypt downloads files, decrypts the ones of the backup directory,
+// or both, depending on the options
+func downloadAndDecrypt(opts *config.Options, globs []string) error {
+	if opts.Download != "none" {
+		if err := downloadFiles(opts.Download, opts, opts.Directory, globs); err != nil {
+			return err
+		}
+	}
+
+	if opts.Decrypt {
+		params := crypto.DecryptParams{
+			Logger:     l,
+			PrivateKey: opts.CipherPrivateKey,
+			Passphrase: opts.CipherPassphrase,
+		}
+		if err := decryptDirectory(opts.Directory, params, opts.Jobs, globs); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func run() (retVal error) {
+	opts, globs, err := loadAndCheckOption()
+	if err != nil {
+		// --help, --version and the like are not failures
+		var pce *config.ParseCliResult
+		if errors.As(err, &pce) {
+			return nil
+		}
+		return err
 	}
 
 	// Listing remote files take priority over the other options that won't dump databases
@@ -196,24 +334,7 @@ func run() (retVal error) {
 	// When asked to download or decrypt the backups, do it here and exit, we have all
 	// required input (passphrase and backup directory)
 	if opts.Decrypt || opts.Download != "none" {
-		if opts.Download != "none" {
-			if err := downloadFiles(opts.Download, opts, opts.Directory, globs); err != nil {
-				return err
-			}
-		}
-
-		if opts.Decrypt {
-			params := crypto.DecryptParams{
-				Logger:     l,
-				PrivateKey: opts.CipherPrivateKey,
-				Passphrase: opts.CipherPassphrase,
-			}
-			if err := decryptDirectory(opts.Directory, params, opts.Jobs, globs); err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return downloadAndDecrypt(opts, globs)
 	}
 
 	// Remember when we start so that a purge interval of 0s won't remove
@@ -296,40 +417,8 @@ func run() (retVal error) {
 		fileTime = time.Now()
 	}
 
-	if !opts.DumpOnly {
-		if !db.Superuser {
-			l.Infoln("connection user is not superuser, some information will not be dumped")
-		}
-
-		// Then we can implicitely avoid dumping role password when using a
-		// regular user
-		dumpRolePasswords := opts.WithRolePasswords && db.Superuser
-		if dumpRolePasswords {
-			l.Infoln("dumping globals")
-		} else {
-			l.Infoln("dumping globals without role passwords")
-		}
-		if err := dumpGlobals(opts.Directory, opts.Mode, opts.TimeFormat, dumpRolePasswords, conninfo, producedFiles, fileTime); err != nil {
-			return fmt.Errorf("pg_dumpall of globals failed: %w", err)
-		}
-
-		l.Infoln("dumping instance configuration")
-		var (
-			verr *postgresql.PgVersionError
-			perr *postgresql.PgPrivError
-		)
-
-		if err := dumpSettings(opts.Directory, opts.Mode, opts.TimeFormat, db, producedFiles, fileTime); err != nil {
-			if errors.As(err, &verr) || errors.As(err, &perr) {
-				l.Warnln(err)
-			} else {
-				return fmt.Errorf("could not dump configuration parameters: %w", err)
-			}
-		}
-
-		if err := dumpConfigFiles(opts.Directory, opts.Mode, opts.TimeFormat, db, producedFiles, fileTime); err != nil {
-			return fmt.Errorf("could not dump configuration files: %w", err)
-		}
+	if err := dumpInstance(opts, db, conninfo, producedFiles, fileTime); err != nil {
+		return err
 	}
 
 	databases, err := postgresql.ListDatabases(
@@ -528,77 +617,10 @@ func run() (retVal error) {
 		return err
 	}
 
-	// purge old dumps per database and treat special files
-	// (globals and settings) like databases
-	l.Infoln("purging old dumps")
-
-	var repo storage.Repo
-
-	switch opts.Upload {
-	case "s3":
-		repo, err = storage.NewS3Repo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to S3: %w", err)
-		}
-	case "b2":
-		repo, err = storage.NewB2Repo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to B2: %w", err)
-		}
-	case "sftp":
-		repo, err = storage.NewSFTPRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload over SFTP: %w", err)
-		}
-	case "gcs":
-		repo, err = storage.NewGCSRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to GCS: %w", err)
-		}
-	case "azure":
-		repo, err = storage.NewAzRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to Azure: %w", err)
-		}
-	}
-
-	for _, dbname := range databases {
-		o, found := opts.PerDbOpts[dbname]
-		if !found {
-			o = defDbOpts
-		}
-		limit := now.Add(o.PurgeInterval)
-
-		if err := storage.PurgeDumps(l, opts.Directory, dbname, o.PurgeKeep, limit); err != nil {
-			retVal = err
-		}
-
-		if opts.PurgeRemote && repo != nil {
-			if err := storage.PurgeRemoteDumps(l, repo, opts.UploadPrefix, opts.Directory, dbname, o.PurgeKeep, limit); err != nil {
-				retVal = err
-			}
-		}
-	}
-
-	if !opts.DumpOnly {
-		for _, other := range []string{"pg_globals", "pg_settings", "hba_file", "ident_file"} {
-			limit := now.Add(defDbOpts.PurgeInterval)
-			if err := storage.PurgeDumps(l, opts.Directory, other, defDbOpts.PurgeKeep, limit); err != nil {
-				retVal = err
-			}
-
-			if opts.PurgeRemote && repo != nil {
-				if err := storage.PurgeRemoteDumps(l, repo, opts.UploadPrefix, opts.Directory, other, defDbOpts.PurgeKeep, limit); err != nil {
-					retVal = err
-				}
-			}
-		}
-	}
-
-	return
+	return purgeAll(opts, databases, defDbOpts, now)
 }
 
-func defaultDbOpts(opts config.Options) *config.DbOpts {
+func defaultDbOpts(opts *config.Options) *config.DbOpts {
 	dbo := config.DbOpts{
 		Format:        opts.Format,
 		Jobs:          opts.DirJobs,
@@ -1052,7 +1074,7 @@ func dumpConfigFiles(
 	return nil
 }
 
-func listRemoteFiles(repoName string, opts config.Options, globs []string) error {
+func listRemoteFiles(repoName string, opts *config.Options, globs []string) error {
 	repo, err := storage.NewRepo(repoName, opts)
 	if err != nil {
 		return err
@@ -1090,7 +1112,7 @@ func listRemoteFiles(repoName string, opts config.Options, globs []string) error
 	return nil
 }
 
-func downloadFiles(repoName string, opts config.Options, dir string, globs []string) error {
+func downloadFiles(repoName string, opts *config.Options, dir string, globs []string) error {
 	repo, err := storage.NewRepo(repoName, opts)
 	if err != nil {
 		return err
@@ -1316,7 +1338,7 @@ type uploadJob struct {
 // postProcessFiles is the entrypoint for common tasks to perform on files
 // produced during execution, checksum and encryption. Different go routines
 // are spawn to process the files as soon as possible
-func postProcessFiles(inFiles chan sumFileJob, wg *sync.WaitGroup, opts config.Options) chan error {
+func postProcessFiles(inFiles chan sumFileJob, wg *sync.WaitGroup, opts *config.Options) chan error {
 	// Create a channel for errors so that we can inform the main goroutine
 	// that a job failed and have the program exit with a non-zero
 	// status. This chan is buffered with the number of goroutines using it
