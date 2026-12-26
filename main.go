@@ -186,6 +186,67 @@ func loadAndCheckOption() (*config.Options, []string, error) {
 	return &opts, globs, nil
 }
 
+func purgeAll(opts *config.Options, databases []string, dbOpts *config.DbOpts, now time.Time) (err error) {
+	// purge old dumps per database and treat special files
+	// (globals and settings) like databases
+	l.Infoln("purging old dumps")
+
+	var repo storage.Repo
+
+	switch opts.Upload {
+	case "s3":
+		repo, err = storage.NewS3Repo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload to S3: %w", err)
+		}
+	case "b2":
+		repo, err = storage.NewB2Repo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload to B2: %w", err)
+		}
+	case "sftp":
+		repo, err = storage.NewSFTPRepo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload over SFTP: %w", err)
+		}
+	case "gcs":
+		repo, err = storage.NewGCSRepo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload to GCS: %w", err)
+		}
+	case "azure":
+		repo, err = storage.NewAzRepo(opts)
+		if err != nil {
+			return fmt.Errorf("failed to prepare upload to Azure: %w", err)
+		}
+	}
+
+	for _, dbname := range databases {
+		o, found := opts.PerDbOpts[dbname]
+		if !found {
+			o = dbOpts
+		}
+		limit := now.Add(o.PurgeInterval)
+
+		err = errors.Join(err, storage.PurgeDumps(l, opts.Directory, dbname, o.PurgeKeep, limit))
+		if opts.PurgeRemote && repo != nil {
+			err = errors.Join(err, storage.PurgeRemoteDumps(l, repo, opts.UploadPrefix, opts.Directory, dbname, o.PurgeKeep, limit))
+		}
+	}
+
+	if !opts.DumpOnly {
+		for _, other := range []string{"pg_globals", "pg_settings", "hba_file", "ident_file"} {
+			limit := now.Add(dbOpts.PurgeInterval)
+			err = errors.Join(err, storage.PurgeDumps(l, opts.Directory, other, dbOpts.PurgeKeep, limit))
+
+			if opts.PurgeRemote && repo != nil {
+				err = errors.Join(err, storage.PurgeRemoteDumps(l, repo, opts.UploadPrefix, opts.Directory, other, dbOpts.PurgeKeep, limit))
+			}
+		}
+	}
+	return err
+}
+
 func run() (retVal error) {
 	opts, globs, err := loadAndCheckOption()
 	if err != nil {
@@ -541,74 +602,7 @@ func run() (retVal error) {
 		return err
 	}
 
-	// purge old dumps per database and treat special files
-	// (globals and settings) like databases
-	l.Infoln("purging old dumps")
-
-	var repo storage.Repo
-
-	switch opts.Upload {
-	case "s3":
-		repo, err = storage.NewS3Repo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to S3: %w", err)
-		}
-	case "b2":
-		repo, err = storage.NewB2Repo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to B2: %w", err)
-		}
-	case "sftp":
-		repo, err = storage.NewSFTPRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload over SFTP: %w", err)
-		}
-	case "gcs":
-		repo, err = storage.NewGCSRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to GCS: %w", err)
-		}
-	case "azure":
-		repo, err = storage.NewAzRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to Azure: %w", err)
-		}
-	}
-
-	for _, dbname := range databases {
-		o, found := opts.PerDbOpts[dbname]
-		if !found {
-			o = defDbOpts
-		}
-		limit := now.Add(o.PurgeInterval)
-
-		if err := storage.PurgeDumps(l, opts.Directory, dbname, o.PurgeKeep, limit); err != nil {
-			retVal = err
-		}
-
-		if opts.PurgeRemote && repo != nil {
-			if err := storage.PurgeRemoteDumps(l, repo, opts.UploadPrefix, opts.Directory, dbname, o.PurgeKeep, limit); err != nil {
-				retVal = err
-			}
-		}
-	}
-
-	if !opts.DumpOnly {
-		for _, other := range []string{"pg_globals", "pg_settings", "hba_file", "ident_file"} {
-			limit := now.Add(defDbOpts.PurgeInterval)
-			if err := storage.PurgeDumps(l, opts.Directory, other, defDbOpts.PurgeKeep, limit); err != nil {
-				retVal = err
-			}
-
-			if opts.PurgeRemote && repo != nil {
-				if err := storage.PurgeRemoteDumps(l, repo, opts.UploadPrefix, opts.Directory, other, defDbOpts.PurgeKeep, limit); err != nil {
-					retVal = err
-				}
-			}
-		}
-	}
-
-	return
+	return purgeAll(opts, databases, defDbOpts, now)
 }
 
 func defaultDbOpts(opts *config.Options) *config.DbOpts {
