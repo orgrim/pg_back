@@ -104,10 +104,10 @@ func main() {
 	}
 }
 
-func run() (retVal error) {
-	// Parse commanline arguments first so that we can quit if we
-	// have shown usage or version string. We may have to load a
-	// non default configuration file
+// Parse commanline arguments so that we can quit if we
+// have shown usage or version string. We may have to load a
+// non default configuration file
+func loadAndCheckOption() (*config.Options, []string, error) {
 	cliOpts, cliOptList, err := config.ParseCli(os.Args[1:], defaultCfg)
 	var pce *config.ParseCliResult
 	if err != nil {
@@ -120,13 +120,13 @@ func run() (retVal error) {
 			// check the result
 			if len(pce.LegacyConfig) > 0 {
 				if err := legacy.ConvertLegacyConfFile(l, pce.LegacyConfig); err != nil {
-					return err
+					return nil, nil, err
 				}
 			}
-			return nil
+			return nil, nil, pce
 		}
 
-		return err
+		return nil, nil, err
 	}
 
 	// Enable verbose mode or quiet mode as soon as possible
@@ -142,7 +142,7 @@ func run() (retVal error) {
 		// file to be absent
 		cliOptions, err = config.LoadConfigurationFile(cliOpts.CfgFile, l)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
 
@@ -152,27 +152,27 @@ func run() (retVal error) {
 
 	err = ensureCipherParamsPresent(&opts)
 	if err != nil {
-		return fmt.Errorf("required cipher parameters not present: %w", err)
+		return nil, nil, fmt.Errorf("required cipher parameters not present: %w", err)
 	}
 
 	if (opts.Upload == "s3" || opts.Download == "s3" || opts.ListRemote == "s3") &&
 		opts.S3Bucket == "" {
-		return fmt.Errorf("a bucket is mandatory with s3")
+		return nil, nil, fmt.Errorf("a bucket is mandatory with s3")
 	}
 
 	if (opts.Upload == "b2" || opts.Download == "b2" || opts.ListRemote == "b2") &&
 		opts.B2Bucket == "" {
-		return fmt.Errorf("a bucket is mandatory with B2")
+		return nil, nil, fmt.Errorf("a bucket is mandatory with B2")
 	}
 
 	if (opts.Upload == "gcs" || opts.Download == "gcs" || opts.ListRemote == "gcs") &&
 		opts.GCSBucket == "" {
-		return fmt.Errorf("a bucket is mandatory with gcs")
+		return nil, nil, fmt.Errorf("a bucket is mandatory with gcs")
 	}
 
 	if (opts.Upload == "azure" || opts.Download == "azure" || opts.ListRemote == "azure") &&
 		opts.AzureContainer == "" {
-		return fmt.Errorf("a container is mandatory with azure")
+		return nil, nil, fmt.Errorf("a container is mandatory with azure")
 	}
 
 	// Run actions that won't dump databases first, in that case the list
@@ -182,6 +182,19 @@ func run() (retVal error) {
 	globs := []string{}
 	if slices.Contains(cliOptList, "include-dbs") {
 		globs = opts.Dbnames
+	}
+	return &opts, globs, nil
+}
+
+func run() (retVal error) {
+	opts, globs, err := loadAndCheckOption()
+	if err != nil {
+		// --help, --version and the like are not failures
+		var pce *config.ParseCliResult
+		if errors.As(err, &pce) {
+			return nil
+		}
+		return err
 	}
 
 	// Listing remote files take priority over the other options that won't dump databases
@@ -598,7 +611,7 @@ func run() (retVal error) {
 	return
 }
 
-func defaultDbOpts(opts config.Options) *config.DbOpts {
+func defaultDbOpts(opts *config.Options) *config.DbOpts {
 	dbo := config.DbOpts{
 		Format:        opts.Format,
 		Jobs:          opts.DirJobs,
@@ -1052,7 +1065,7 @@ func dumpConfigFiles(
 	return nil
 }
 
-func listRemoteFiles(repoName string, opts config.Options, globs []string) error {
+func listRemoteFiles(repoName string, opts *config.Options, globs []string) error {
 	repo, err := storage.NewRepo(repoName, opts)
 	if err != nil {
 		return err
@@ -1090,7 +1103,7 @@ func listRemoteFiles(repoName string, opts config.Options, globs []string) error
 	return nil
 }
 
-func downloadFiles(repoName string, opts config.Options, dir string, globs []string) error {
+func downloadFiles(repoName string, opts *config.Options, dir string, globs []string) error {
 	repo, err := storage.NewRepo(repoName, opts)
 	if err != nil {
 		return err
@@ -1316,7 +1329,7 @@ type uploadJob struct {
 // postProcessFiles is the entrypoint for common tasks to perform on files
 // produced during execution, checksum and encryption. Different go routines
 // are spawn to process the files as soon as possible
-func postProcessFiles(inFiles chan sumFileJob, wg *sync.WaitGroup, opts config.Options) chan error {
+func postProcessFiles(inFiles chan sumFileJob, wg *sync.WaitGroup, opts *config.Options) chan error {
 	// Create a channel for errors so that we can inform the main goroutine
 	// that a job failed and have the program exit with a non-zero
 	// status. This chan is buffered with the number of goroutines using it

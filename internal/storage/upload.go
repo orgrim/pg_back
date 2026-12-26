@@ -86,7 +86,7 @@ func forwardSlashes(target string) string {
 	return strings.ReplaceAll(target, fmt.Sprintf("%c", os.PathSeparator), "/")
 }
 
-func NewRepo(kind string, opts config.Options) (Repo, error) {
+func NewRepo(kind string, opts *config.Options) (Repo, error) {
 	var (
 		repo Repo
 		err  error
@@ -148,7 +148,7 @@ type s3repo struct {
 	transfer   *transfermanager.Client
 }
 
-func NewB2Repo(opts config.Options) (*b2repo, error) {
+func NewB2Repo(opts *config.Options) (*b2repo, error) {
 	r := &b2repo{
 		appKey:                opts.B2AppKey,
 		bucket:                opts.B2Bucket,
@@ -264,7 +264,7 @@ func (r *b2repo) Remove(path string) error {
 	return r.b2Bucket.Object(path).Delete(ctx)
 }
 
-func NewS3Repo(opts config.Options) (*s3repo, error) {
+func NewS3Repo(opts *config.Options) (*s3repo, error) {
 	r := &s3repo{
 		region:     opts.S3Region,
 		bucket:     opts.S3Bucket,
@@ -565,7 +565,7 @@ func pubKeyAuth(identity string, passphrase string) ([]ssh.Signer, error) {
 	return signers, nil
 }
 
-func NewSFTPRepo(opts config.Options) (*sftpRepo, error) {
+func NewSFTPRepo(opts *config.Options) (*sftpRepo, error) {
 	r := &sftpRepo{
 		host:             opts.SFTPHost,
 		port:             opts.SFTPPort,
@@ -769,7 +769,7 @@ type gcsRepo struct {
 	client  *storage.Client
 }
 
-func NewGCSRepo(opts config.Options) (*gcsRepo, error) {
+func NewGCSRepo(opts *config.Options) (*gcsRepo, error) {
 	r := &gcsRepo{
 		bucket:  opts.GCSBucket,
 		url:     opts.GCSEndPoint,
@@ -884,7 +884,7 @@ type azRepo struct {
 	client    *azblob.Client
 }
 
-func NewAzRepo(opts config.Options) (*azRepo, error) {
+func NewAzRepo(opts *config.Options) (*azRepo, error) {
 	r := &azRepo{
 		container: opts.AzureContainer,
 		account:   opts.AzureAccount,
