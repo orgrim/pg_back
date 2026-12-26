@@ -288,6 +288,29 @@ func dumpInstance(opts *config.Options, db *postgresql.Pg, conninfo *postgresql.
 	return nil
 }
 
+// downloadAndDecrypt downloads files, decrypts the ones of the backup directory,
+// or both, depending on the options
+func downloadAndDecrypt(opts *config.Options, globs []string) error {
+	if opts.Download != "none" {
+		if err := downloadFiles(opts.Download, opts, opts.Directory, globs); err != nil {
+			return err
+		}
+	}
+
+	if opts.Decrypt {
+		params := crypto.DecryptParams{
+			Logger:     l,
+			PrivateKey: opts.CipherPrivateKey,
+			Passphrase: opts.CipherPassphrase,
+		}
+		if err := decryptDirectory(opts.Directory, params, opts.Jobs, globs); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func run() (retVal error) {
 	opts, globs, err := loadAndCheckOption()
 	if err != nil {
@@ -311,24 +334,7 @@ func run() (retVal error) {
 	// When asked to download or decrypt the backups, do it here and exit, we have all
 	// required input (passphrase and backup directory)
 	if opts.Decrypt || opts.Download != "none" {
-		if opts.Download != "none" {
-			if err := downloadFiles(opts.Download, opts, opts.Directory, globs); err != nil {
-				return err
-			}
-		}
-
-		if opts.Decrypt {
-			params := crypto.DecryptParams{
-				Logger:     l,
-				PrivateKey: opts.CipherPrivateKey,
-				Passphrase: opts.CipherPassphrase,
-			}
-			if err := decryptDirectory(opts.Directory, params, opts.Jobs, globs); err != nil {
-				return err
-			}
-		}
-
-		return nil
+		return downloadAndDecrypt(opts, globs)
 	}
 
 	// Remember when we start so that a purge interval of 0s won't remove
