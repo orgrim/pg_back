@@ -247,6 +247,47 @@ func purgeAll(opts *config.Options, databases []string, dbOpts *config.DbOpts, n
 	return err
 }
 
+// dumpInstance dumps the globals, settings and configuration files
+func dumpInstance(opts *config.Options, db *postgresql.Pg, conninfo *postgresql.ConnInfo, producedFiles chan<- sumFileJob, fileTime time.Time) error {
+	if opts.DumpOnly {
+		return nil
+	}
+	if !db.Superuser {
+		l.Infoln("connection user is not superuser, some information will not be dumped")
+	}
+
+	// Then we can implicitely avoid dumping role password when using a
+	// regular user
+	dumpRolePasswords := opts.WithRolePasswords && db.Superuser
+	if dumpRolePasswords {
+		l.Infoln("dumping globals")
+	} else {
+		l.Infoln("dumping globals without role passwords")
+	}
+	if err := dumpGlobals(opts.Directory, opts.Mode, opts.TimeFormat, dumpRolePasswords, conninfo, producedFiles, fileTime); err != nil {
+		return fmt.Errorf("pg_dumpall of globals failed: %w", err)
+	}
+
+	l.Infoln("dumping instance configuration")
+	var (
+		verr *postgresql.PgVersionError
+		perr *postgresql.PgPrivError
+	)
+
+	if err := dumpSettings(opts.Directory, opts.Mode, opts.TimeFormat, db, producedFiles, fileTime); err != nil {
+		if errors.As(err, &verr) || errors.As(err, &perr) {
+			l.Warnln(err)
+		} else {
+			return fmt.Errorf("could not dump configuration parameters: %w", err)
+		}
+	}
+
+	if err := dumpConfigFiles(opts.Directory, opts.Mode, opts.TimeFormat, db, producedFiles, fileTime); err != nil {
+		return fmt.Errorf("could not dump configuration files: %w", err)
+	}
+	return nil
+}
+
 func run() (retVal error) {
 	opts, globs, err := loadAndCheckOption()
 	if err != nil {
@@ -370,40 +411,8 @@ func run() (retVal error) {
 		fileTime = time.Now()
 	}
 
-	if !opts.DumpOnly {
-		if !db.Superuser {
-			l.Infoln("connection user is not superuser, some information will not be dumped")
-		}
-
-		// Then we can implicitely avoid dumping role password when using a
-		// regular user
-		dumpRolePasswords := opts.WithRolePasswords && db.Superuser
-		if dumpRolePasswords {
-			l.Infoln("dumping globals")
-		} else {
-			l.Infoln("dumping globals without role passwords")
-		}
-		if err := dumpGlobals(opts.Directory, opts.Mode, opts.TimeFormat, dumpRolePasswords, conninfo, producedFiles, fileTime); err != nil {
-			return fmt.Errorf("pg_dumpall of globals failed: %w", err)
-		}
-
-		l.Infoln("dumping instance configuration")
-		var (
-			verr *postgresql.PgVersionError
-			perr *postgresql.PgPrivError
-		)
-
-		if err := dumpSettings(opts.Directory, opts.Mode, opts.TimeFormat, db, producedFiles, fileTime); err != nil {
-			if errors.As(err, &verr) || errors.As(err, &perr) {
-				l.Warnln(err)
-			} else {
-				return fmt.Errorf("could not dump configuration parameters: %w", err)
-			}
-		}
-
-		if err := dumpConfigFiles(opts.Directory, opts.Mode, opts.TimeFormat, db, producedFiles, fileTime); err != nil {
-			return fmt.Errorf("could not dump configuration files: %w", err)
-		}
+	if err := dumpInstance(opts, db, conninfo, producedFiles, fileTime); err != nil {
+		return err
 	}
 
 	databases, err := postgresql.ListDatabases(
