@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/orgrim/pg_back/internal/config"
 	"github.com/orgrim/pg_back/internal/helpers"
 	"github.com/orgrim/pg_back/internal/logger"
 )
@@ -137,5 +138,33 @@ func TestS3EndpointURL(t *testing.T) {
 				t.Errorf("got %q, want %q", got, st.want)
 			}
 		})
+	}
+}
+
+func TestNewRepoWithoutRemote(t *testing.T) {
+	opts := config.DefaultOptions()
+
+	for _, kind := range []string{"none", ""} {
+		repo, err := NewRepo(kind, &opts)
+		if err != nil {
+			t.Errorf("%q: unexpected error: %v", kind, err)
+		}
+
+		if repo != nil {
+			t.Errorf("%q: got %v, want a nil repo", kind, repo)
+		}
+	}
+}
+
+func TestNewRepoUnknown(t *testing.T) {
+	opts := config.DefaultOptions()
+
+	repo, err := NewRepo("unknown", &opts)
+	if err == nil {
+		t.Error("expected an error with an unknown repo type")
+	}
+
+	if repo != nil {
+		t.Errorf("got %v, want a nil repo", repo)
 	}
 }
