@@ -191,34 +191,12 @@ func purgeAll(opts *config.Options, databases []string, dbOpts *config.DbOpts, n
 	// (globals and settings) like databases
 	l.Infoln("purging old dumps")
 
-	var repo storage.Repo
-
-	switch opts.Upload {
-	case "s3":
-		repo, err = storage.NewS3Repo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to S3: %w", err)
-		}
-	case "b2":
-		repo, err = storage.NewB2Repo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to B2: %w", err)
-		}
-	case "sftp":
-		repo, err = storage.NewSFTPRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload over SFTP: %w", err)
-		}
-	case "gcs":
-		repo, err = storage.NewGCSRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to GCS: %w", err)
-		}
-	case "azure":
-		repo, err = storage.NewAzRepo(opts)
-		if err != nil {
-			return fmt.Errorf("failed to prepare upload to Azure: %w", err)
-		}
+	repo, err := storage.NewRepo(opts.Upload, opts)
+	if err != nil {
+		return err
+	}
+	if repo != nil {
+		defer helpers.WrappedClose(repo, &err)
 	}
 
 	for _, dbname := range databases {
