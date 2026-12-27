@@ -86,6 +86,8 @@ func forwardSlashes(target string) string {
 	return strings.ReplaceAll(target, fmt.Sprintf("%c", os.PathSeparator), "/")
 }
 
+// NewRepo creates the repo of the given kind. The repo is nil without any
+// error when kind is "none" or empty, callers must check for it.
 func NewRepo(kind string, opts *config.Options) (Repo, error) {
 	var (
 		repo Repo
@@ -118,6 +120,10 @@ func NewRepo(kind string, opts *config.Options) (Repo, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to prepare Azure repo: %w", err)
 		}
+	case "none", "":
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("failed to prepare repo, unknown type: %s", kind)
 	}
 
 	return repo, nil
